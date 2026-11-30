@@ -1,0 +1,336 @@
+--[[
+    脚本加载器 · 服务器锁定版（Roblox Delta 等执行器用）
+    ------------------------------------------------------------------
+    修复记录：
+      · PlaceId 全部改为字符串存储 + 字符串比较，避免大数字在执行器里
+        被当浮点处理而导致匹配失败（失落前线 15 位 ID 就是这个问题）。
+      · 新增 Loader.force("脚本名")：跳过服务器校验强制加载，用于兜底。
+
+    用法：
+      · 直接运行        → 自动按当前游戏加载（推荐）
+      · Loader.run(名)  → 手动指定（仍校验服务器）
+      · Loader.force(名)→ 强制加载（不校验服务器，进对游戏后可用）
+      · 新增脚本        → print(Loader.encrypt("链接")) 生成密文填进去
+      · 注意：改了 CONFIG.key，现有密文全部要重新生成
+]]
+
+local Loader = {}
+Loader.__index = Loader
+
+-- ==================== 配置区（写死在代码里） ====================
+local CONFIG = {
+    -- 解密密钥（改了这个，下面所有密文都要重新生成）
+    key = "ChangeThisKey123",
+
+    scripts = {
+        ["99夜"] = {
+            places = { "126509999114328" },
+            names = {},
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E0B0A662D544B265171512A5D271018"
+        },
+
+        ["致命猴子"] = {
+            places = { "15318113891" },
+            names = {},
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E17767B4D59594227604D2C466E5C48147077662D564B5F26712A5D560E505C7076167A584F021204"
+        },
+
+        ["寻找针头"] = {
+            places = { "108628039999641" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776764D20284227164D2C456E5D40147076662D584B5E57715051560E505C700616015C4F021204"
+        },
+
+        ["清理树叶"] = {
+            places = { "100068273119174" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776754D2356425D614D2C446E5C49140A05662D574B5F5C715059560E535C0871167B51442B514015584C4A7A403C04170B054D235849092109"
+        },
+
+        ["圣奥里"] = {
+            -- 圣奥里 = San Aurie，改成按服务器名称识别
+            -- names 里填游戏名称，匹配时不区分大小写、支持包含匹配
+            -- 同时保留 places 作为兜底（名称取不到时仍可用 PlaceId 匹配）
+            places = { "104841616983113" },
+            names = { "圣奥里", "San Aurie", " san aurie" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776764D582D4224674D2C466E244C147306662D584B5F5271502A5D271018"
+        },
+
+        ["捕捉鸭子"] = {
+            places = { "120617974337690" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776754D592A425C614D2C456E5D3D140A0A7258442B534016294C310D403C04170B054D202F42206D4D2B4B6E243D1477066629254B5E557A041C12"
+        },
+
+        ["亡命速递"] = {
+            places = { "93044798454681" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776774D232F4224654D2C466E5C48147077662D584B5F5571512F560E5C5C0902167A5A4F021204"
+        },
+
+        ["刀刃球"] = {
+            places = { "16044264830" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776764D5956425D644D2C466E5D41140A00662D564B5E5571505A5D271018"
+        },
+
+        ["餐厅大亨3"] = {
+            places = { "119048529960596" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E17767A4D205A425C644D2C466E5D3C140A06662D544B265171295E560E515C737316025052400B1035"
+        },
+
+        ["破坏者谜团2"] = {
+            places = { "142823291" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776744D205E4227604D2C466E5C3D140A75662D594B5F5571505C560E5D5C7302167A2B442B52406D2A4C32793A16535446300B001A02017A041C12"
+        },
+
+        ["造船寻宝"] = {
+            places = { "537413528" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E17767A4D595E4224644D2C4B6E5D4114700A662D544B2623712A2B560E505C7077167A2C3E010503211B0A123F001D1F5E4622"
+        },
+
+        ["不要停止"] = {
+            places = { "107530102033104" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776774D2356425D104D2C4B6E244F140A02662D544B5F5471512A560E535C707616025A4F021204"
+        },
+
+        ["失落前线"] = {
+            places = { "102871156420149" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776764D205A4227654D2C4B6E5C49147077662D544B5F5C71502D560E525C737316012E3E010503211B0A123F001D1F5E4622"
+        },
+
+        ["僵尸竞技场"] = {
+            places = { "98927955463992" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E47121B040D625E5E4B6429381E4056251B4E060204301B461E2A0C171E1776764D595D4227614D2C466E274914700B662D564B262771512C560E535C0973167B58442B52406D2B4C310A4B154453"
+        },
+
+        ["监狱人生"] = {
+            places = { "155615604" },
+            jobs = {},
+            url = "2B1C151E145F7B471B123C4B1E58465B360A141D0217370707072E0B0D1F515C2E4723070023351C2F1A380D4F061D5E2A06080F1310260D44163E171C5A531C310D071D480D31090D0064403C041772774D205942206C4D51416E244C14770A662A504B25267B4D2C446E5C3B140B02662D564B5F27712A58560E515C7373160129442B50406D5C4C4A0D0A1B5747402009150B033A270B1B1A3B115400050A765F515D55556150584A65090C501C473B1C"
+        }
+    }
+}
+
+-- ==================== 工具函数 ====================
+local function to_hex(s)
+    return (s:gsub('.', function(c)
+        return string.format('%02X', string.byte(c))
+    end))
+end
+
+local function from_hex(s)
+    return (s:gsub('..', function(h)
+        return string.char(tonumber(h, 16))
+    end))
+end
+
+local function xor_crypt(data, key)
+    local out = {}
+    for i = 1, #data do
+        local k = string.byte(key, ((i - 1) % #key) + 1)
+        out[i] = string.char(bit32.bxor(string.byte(data, i), k))
+    end
+    return table.concat(out)
+end
+
+function Loader.encrypt(plain, key)
+    return to_hex(xor_crypt(plain, key or CONFIG.key))
+end
+
+local function decrypt(hexStr, key)
+    if type(hexStr) ~= "string" or hexStr == "" then return nil end
+    local ok, raw = pcall(from_hex, hexStr)
+    if not ok or not raw then return nil end
+    return xor_crypt(raw, key)
+end
+
+local function notify(msg)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "脚本加载器",
+            Text = msg,
+            Duration = 5
+        })
+    end)
+    print("[脚本加载器] " .. msg)
+end
+
+-- 把任意 ID 规整成纯数字字符串（去掉可能的浮点尾部 .0 和空格）
+local function id_str(v)
+    local s = tostring(v)
+    s = s:gsub("%s", ""):gsub("%.0$", "")
+    return s
+end
+
+-- 获取当前游戏名称（多个来源兜底，部分执行器 game.Name 拿不到真名）
+local function get_game_names()
+    local found = {}
+    pcall(function()
+        local n = game.Name
+        if type(n) == "string" and n ~= "" then table.insert(found, n) end
+    end)
+    pcall(function()
+        local n = game:GetService("Players").LocalPlayer.Name
+        if type(n) == "string" and n ~= "" then table.insert(found, n) end
+    end)
+    return found
+end
+
+-- 名称匹配：不区分大小写、包含匹配
+local function name_match(entry)
+    local names = entry.names
+    if type(names) ~= "table" or #names == 0 then return false end
+    local currentNames = get_game_names()
+    if #currentNames == 0 then return false end
+    for _, want in ipairs(names) do
+        local w = tostring(want):lower():gsub("^%s", ""):gsub("%s$", "")
+        if w ~= "" then
+            for _, cur in ipairs(currentNames) do
+                local c = tostring(cur):lower()
+                if c:find(w, 1, true) then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function http_get(url)
+    local ok, body = pcall(function()
+        if syn and syn.request then
+            return syn.request({ Url = url, Method = "GET" }).Body
+        elseif http_request then
+            return http_request({ Url = url, Method = "GET" }).Body
+        elseif request then
+            return request({ Url = url, Method = "GET" }).Body
+        end
+        return game:HttpGet(url)
+    end)
+    if ok then return body end
+    return nil
+end
+
+-- 服务器校验：PlaceId 或 游戏名称 任一匹配即通过
+local function server_allowed(entry)
+    local current = id_str(game.PlaceId)
+    local placeOk = false
+    local places = entry.places
+    if type(places) == "table" then
+        for _, id in ipairs(places) do
+            if id_str(id) == current then placeOk = true; break end
+        end
+    end
+    -- PlaceId 不匹配时，再试名称匹配
+    local matched = placeOk or name_match(entry)
+    if not matched then return false end
+
+    local jobs = entry.jobs
+    if type(jobs) == "table" and #jobs > 0 then
+        local currentJob = tostring(game.JobId)
+        local jobOk = false
+        for _, j in ipairs(jobs) do
+            if tostring(j) == currentJob then jobOk = true; break end
+        end
+        if not jobOk then return false end
+    end
+    return true
+end
+
+-- 实际加载流程（校验由 run / force 决定是否跳过）
+local function do_load(scriptId, skipCheck)
+    local entry = CONFIG.scripts[scriptId]
+    if not entry then
+        notify("当前服务器不支持（脚本 ID 无效）")
+        return false
+    end
+
+    if not skipCheck and not server_allowed(entry) then
+        notify("当前服务器不支持（当前 PlaceId: " .. id_str(game.PlaceId) .. "）")
+        return false
+    end
+
+    if type(entry.url) ~= "string" or entry.url == "" then
+        notify("当前服务器不支持（未设置脚本链接）")
+        return false
+    end
+
+    local url = decrypt(entry.url, CONFIG.key)
+    if not url or not url:match("^https?://") then
+        notify("当前服务器不支持（链接无效）")
+        return false
+    end
+
+    local content = http_get(url)
+    if type(content) ~= "string" or content == "" then
+        notify("当前服务器不支持（脚本获取失败）")
+        return false
+    end
+
+    local loaded, err = pcall(function()
+        loadstring(content)()
+    end)
+    if not loaded then
+        notify("当前服务器不支持（脚本执行失败）")
+        warn("[脚本加载器] " .. tostring(err))
+        return false
+    end
+
+    notify("已加载脚本：" .. tostring(scriptId))
+    return true
+end
+
+function Loader.run(scriptId)
+    return do_load(scriptId, false)
+end
+
+-- 强制加载：跳过服务器校验，进对游戏后用它兜底
+function Loader.force(scriptId)
+    notify("强制加载：" .. tostring(scriptId))
+    return do_load(scriptId, true)
+end
+
+-- 自动模式：按 PlaceId 或 游戏名称 找配置里对应的脚本
+function Loader.auto()
+    local current = id_str(game.PlaceId)
+    local curNames = get_game_names()
+    -- 第一轮：PlaceId 精确匹配（优先级最高）
+    for name, entry in pairs(CONFIG.scripts) do
+        if type(entry.places) == "table" then
+            for _, id in ipairs(entry.places) do
+                if id_str(id) == current then
+                    print("[脚本加载器] PlaceId 匹配: " .. tostring(name) .. " (PlaceId=" .. current .. ")")
+                    return do_load(name, false)
+                end
+            end
+        end
+    end
+    -- 第二轮：名称匹配（如圣奥里）
+    for name, entry in pairs(CONFIG.scripts) do
+        if name_match(entry) then
+            print("[脚本加载器] 名称匹配: " .. tostring(name) .. " (游戏名=" .. table.concat(curNames, "/") .. ")")
+            return do_load(name, false)
+        end
+    end
+    notify("当前服务器不支持（当前 PlaceId: " .. current .. "）")
+    print("[脚本加载器] 当前实际 PlaceId = " .. current .. "，游戏名 = " .. table.concat(curNames, "/"))
+    print("[脚本加载器] 配置里没有匹配的 ID 或名称，可手动执行：Loader.force(\"脚本名\")")
+    return false
+end
+
+-- ==================== 执行入口 ====================
+-- 直接运行：自动按当前游戏加载
+Loader.auto()
+
+-- 兜底：把上面那行改成下面这样即可强制加载，例如：
+-- Loader.force("失落前线")
+-- 作为模块 require 时取消下面这行的注释：
+-- return Loader
